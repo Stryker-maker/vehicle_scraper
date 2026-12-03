@@ -68,7 +68,7 @@ class RunStatusCompatibilityMetadataTests(unittest.TestCase):
         failures = []
 
         isolated = restore_config_if_mutated(
-            self.config_path, original_config, failures
+            self.root, self.config_path, original_config, failures
         )
 
         self.assertFalse(isolated)
