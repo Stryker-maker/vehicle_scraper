@@ -117,11 +117,13 @@ class SourceRunnerCommonTests(unittest.TestCase):
             outside = Path(directory) / "outside.json"
             outside.write_text('{"outside": true}', encoding="utf-8")
 
-            with patch.object(
-                Path, "read_bytes", side_effect=AssertionError("outside file read")
+            with (
+                patch.object(
+                    Path, "read_bytes", side_effect=AssertionError("outside file read")
+                ),
+                self.assertRaisesRegex(ValueError, "within the repository root"),
             ):
-                with self.assertRaisesRegex(ValueError, "within the repository root"):
-                    resolve_config_path(root, Path("../outside.json"))
+                resolve_config_path(root, Path("../outside.json"))
 
     def test_resolve_config_path_rejects_absolute_path_outside_repository(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -154,13 +156,13 @@ class SourceRunnerCommonTests(unittest.TestCase):
             outside.write_bytes(b'{"outside": false}')
             failures = []
 
-            with patch.object(
-                Path, "write_bytes", side_effect=AssertionError("outside file write")
+            with (
+                patch.object(
+                    Path, "write_bytes", side_effect=AssertionError("outside file write")
+                ),
+                self.assertRaisesRegex(ValueError, "within the repository root"),
             ):
-                with self.assertRaisesRegex(ValueError, "within the repository root"):
-                    restore_config_if_mutated(
-                        root, outside, original, failures
-                    )
+                restore_config_if_mutated(root, outside, original, failures)
 
             self.assertEqual(outside.read_bytes(), b'{"outside": false}')
             self.assertEqual(failures, [])
