@@ -81,19 +81,17 @@ class RunStatusCompatibilityMetadataTests(unittest.TestCase):
         outside.write_text('{"outside": true}', encoding="utf-8")
 
         for runner in (run_autotrader, run_kijiji):
-            with self.subTest(runner=runner.__name__):
-                with (
-                    patch.object(
-                        Path, "read_bytes", side_effect=AssertionError("outside file read")
-                    ),
-                    patch.object(
-                        Path, "write_bytes", side_effect=AssertionError("outside file write")
-                    ),
-                    self.assertRaisesRegex(
-                        ValueError, "within the repository root"
-                    ),
-                ):
-                    runner(root=self.root, config_path=outside)
+            with (
+                self.subTest(runner=runner.__name__),
+                patch.object(
+                    Path, "read_bytes", side_effect=AssertionError("outside file read")
+                ),
+                patch.object(
+                    Path, "write_bytes", side_effect=AssertionError("outside file write")
+                ),
+                self.assertRaisesRegex(ValueError, "within the repository root"),
+            ):
+                runner(root=self.root, config_path=outside)
 
         self.assertEqual(outside.read_text(encoding="utf-8"), '{"outside": true}')
 
