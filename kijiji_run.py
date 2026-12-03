@@ -34,6 +34,7 @@ from source_runner_common import (
     collector_status_name,
     empty_identity,
     restore_config_if_mutated,
+    resolve_config_path,
 )
 from vehicle_config import CONFIG_SCHEMA_VERSION, load_vehicle_config
 
@@ -138,7 +139,7 @@ def run_kijiji(
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
 ) -> dict[str, Any]:
     root = root.resolve()
-    config_path = config_path if config_path.is_absolute() else root / config_path
+    config_path = resolve_config_path(root, config_path)
     original_config = config_path.read_bytes()
     config = load_vehicle_config(config_path)
     collection_scope = os.environ.get("COLLECTION_SCOPE", COLLECTION_SCOPE)
@@ -211,7 +212,7 @@ def run_kijiji(
     )
 
     config_isolated = restore_config_if_mutated(
-        config_path, original_config, failures
+        root, config_path, original_config, failures
     )
     status_name = collector_status_name(timed_out, returncode, failures)
     if status_name != "success":

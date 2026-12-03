@@ -67,12 +67,30 @@ def collector_status_name(
     return "degraded" if failures else "success"
 
 
+def resolve_config_path(root: Path, config_path: Path) -> Path:
+    """Resolve a configuration path and reject paths outside the repository root."""
+    resolved_root = root.resolve(strict=True)
+    candidate = config_path if config_path.is_absolute() else resolved_root / config_path
+    resolved_path = candidate.resolve(strict=True)
+    try:
+        resolved_path.relative_to(resolved_root)
+    except ValueError:
+        raise ValueError(
+            "Configuration path must resolve within the repository root"
+        ) from None
+    return resolved_path
+
+
 def restore_config_if_mutated(
-    config_path: Path, original_config: bytes, failures: list[str]
+    root: Path,
+    config_path: Path,
+    original_config: bytes,
+    failures: list[str],
 ) -> bool:
-    config_isolated = config_path.read_bytes() == original_config
+    safe_config_path = resolve_config_path(root, config_path)
+    config_isolated = safe_config_path.read_bytes() == original_config
     if not config_isolated:
-        config_path.write_bytes(original_config)
+        safe_config_path.write_bytes(original_config)
         failures.append("approved_config_mutated")
     return config_isolated
 

@@ -54,7 +54,7 @@ class RunStatusCompatibilityMetadataTests(unittest.TestCase):
         failures = []
 
         isolated = restore_config_if_mutated(
-            self.config_path, original_config, failures
+            self.root, self.config_path, original_config, failures
         )
 
         self.assertFalse(isolated)
@@ -74,6 +74,25 @@ class RunStatusCompatibilityMetadataTests(unittest.TestCase):
         self.assertFalse(isolated)
         self.assertEqual(self.config_path.read_bytes(), original_config)
         self.assertEqual(failures, ["approved_config_mutated"])
+
+
+    def test_both_runners_reject_config_paths_outside_repository(self):
+        outside = self.root.parent / "outside-config.json"
+        outside.write_text('{"outside": true}', encoding="utf-8")
+
+        for runner in (run_autotrader, run_kijiji):
+            with self.subTest(runner=runner.__name__):
+                with patch.object(
+                    Path, "read_bytes", side_effect=AssertionError("outside file read")
+                ), patch.object(
+                    Path, "write_bytes", side_effect=AssertionError("outside file write")
+                ):
+                    with self.assertRaisesRegex(
+                        ValueError, "within the repository root"
+                    ):
+                        runner(root=self.root, config_path=outside)
+
+        self.assertEqual(outside.read_text(encoding="utf-8"), '{"outside": true}')
 
     @staticmethod
     def _evidence():
