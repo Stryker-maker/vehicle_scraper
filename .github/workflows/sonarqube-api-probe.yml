@@ -1,0 +1,202 @@
+name: Temporary SonarQube Cloud API Feasibility Probe
+
+on:
+  push:
+    branches:
+      - ai/sonarqube-api-probe-20261203
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sonar-api-probe
+  cancel-in-progress: true
+
+jobs:
+  read-only-api-probe:
+    name: Read-only Sonar API probe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Probe documented SonarQube Cloud endpoints
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: https://sonarcloud.io
+          SONAR_PROJECT_KEY: Stryker-maker_vehicle_scraper
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          token = os.environ.get("SONAR_TOKEN", "")
+          host = os.environ["SONAR_HOST_URL"].rstrip("/")
+          project = os.environ["SONAR_PROJECT_KEY"]
+          if not token:
+              print("FATAL: SONAR_TOKEN is unavailable to this workflow.")
+              sys.exit(2)
+
+          print("::add-mask::" + token)
+          base = host + "/api"
+
+          def get(label, path, params=None):
+              query = urllib.parse.urlencode(params or {})
+              url = base + "/" + path + (("?" + query) if query else "")
+              req = urllib.request.Request(
+                  url,
+                  headers={"Authorization": "Bearer " + token,
+                           "Accept": "application/json",
+                           "User-Agent": "vehicle-scraper-read-only-sonar-probe"},
+                  method="GET",
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as response:
+                      raw = response.read()
+                      try:
+                          data = json.loads(raw.decode("utf-8"))
+                      except Exception:
+                          data = {}
+                      print(json.dumps({
+                          "probe": label,
+                          "http_status": response.status,
+                          "response_bytes": len(raw),
+                          "top_level_fields": sorted(data.keys()) if isinstance(data, dict) else [],
+                      }))
+                      return response.status, data
+              except urllib.error.HTTPError as exc:
+                  print(json.dumps({"probe": label, "http_status": exc.code,
+                                    "error": "HTTP error; response body intentionally suppressed"}))
+                  return exc.code, {}
+              except Exception as exc:
+                  print(json.dumps({"probe": label, "error_type": type(exc).__name__,
+                                    "error": "Transport or decoding failure"}))
+                  return 0, {}
+
+          def summary(label, **values):
+              print(json.dumps({"result": label, **values}, sort_keys=True))
+
+          status, auth = get("authentication_validate", "authentication/validate")
+          summary("authentication", valid=auth.get("valid"), http_status=status)
+          if status != 200 or auth.get("valid") is not True:
+              print("FATAL: Sonar token authentication did not validate.")
+              sys.exit(3)
+
+          status, comp = get("project_identity", "components/show",
+                             {"component": project})
+          component = comp.get("component", {}) if isinstance(comp, dict) else {}
+          summary("project_identity", http_status=status,
+                  key_matches=component.get("key") == project,
+                  component_type=component.get("qualifier"),
+                  name_present=bool(component.get("name")))
+
+          status, issues = get("issue_search_sample", "issues/search",
+                               {"componentKeys": project, "p": 1, "ps": 1,
+                                "additionalFields": "_all"})
+          issue_rows = issues.get("issues", []) if isinstance(issues, dict) else []
+          first_issue = issue_rows[0] if issue_rows else {}
+          summary("issues", http_status=status, total=issues.get("total"),
+                  page=issues.get("p"), page_size=issues.get("ps"),
+                  returned=len(issue_rows),
+                  sample_fields=sorted(first_issue.keys()),
+                  sample_rule_present=bool(first_issue.get("rule")))
+
+          status, hotspots = get("hotspot_search_sample", "hotspots/search",
+                                 {"projectKey": project, "p": 1, "ps": 1})
+          hotspot_rows = hotspots.get("hotspots", []) if isinstance(hotspots, dict) else []
+          summary("hotspots", http_status=status, paging=hotspots.get("paging"),
+                  returned=len(hotspot_rows),
+                  sample_fields=sorted(hotspot_rows[0].keys()) if hotspot_rows else [])
+
+          metric_keys = ",".join([
+              "ncloc", "duplicated_lines", "duplicated_blocks",
+              "duplicated_lines_density", "new_duplicated_lines",
+              "new_duplicated_lines_density", "coverage", "new_coverage",
+              "complexity", "bugs", "vulnerabilities", "code_smells",
+              "security_hotspots", "sqale_index"
+          ])
+          status, measures = get("project_measures", "measures/component",
+                                 {"component": project, "metricKeys": metric_keys})
+          measure_rows = measures.get("component", {}).get("measures", [])
+          summary("project_measures", http_status=status,
+                  returned_metrics=[m.get("metric") for m in measure_rows],
+                  measure_count=len(measure_rows))
+
+          status, tree = get("component_tree_sample", "measures/component_tree",
+                             {"component": project, "metricKeys":
+                              "duplicated_lines,duplicated_blocks,duplicated_lines_density",
+                              "qualifiers": "FIL", "ps": 10, "p": 1})
+          tree_rows = tree.get("components", []) if isinstance(tree, dict) else []
+          duplicated_files = []
+          for row in tree_rows:
+              vals = {m.get("metric"): m.get("value") for m in row.get("measures", [])}
+              try:
+                  if float(vals.get("duplicated_lines", 0) or 0) > 0:
+                      duplicated_files.append(row.get("key"))
+              except (TypeError, ValueError):
+                  pass
+          summary("component_tree", http_status=status,
+                  paging=tree.get("paging"), returned=len(tree_rows),
+                  sample_has_measures=bool(tree_rows and tree_rows[0].get("measures")),
+                  sample_duplicate_file_count=len(duplicated_files))
+
+          if duplicated_files:
+              status, duplication = get("duplication_detail_sample", "duplications/show",
+                                        {"key": duplicated_files[0]})
+              duplication_files = duplication.get("duplications", []) if isinstance(duplication, dict) else []
+              summary("duplication_detail", http_status=status,
+                      top_level_fields=sorted(duplication.keys()) if isinstance(duplication, dict) else [],
+                      returned_file_groups=len(duplication_files))
+
+          status, metrics = get("metric_definitions_sample", "metrics/search",
+                                {"p": 1, "ps": 5})
+          metric_rows = metrics.get("metrics", []) if isinstance(metrics, dict) else []
+          summary("metric_definitions", http_status=status,
+                  paging=metrics.get("paging"), returned=len(metric_rows),
+                  sample_fields=sorted(metric_rows[0].keys()) if metric_rows else [])
+
+          status, gate = get("quality_gate", "qualitygates/project_status",
+                             {"projectKey": project})
+          gate_project = gate.get("projectStatus", {}) if isinstance(gate, dict) else {}
+          conditions = gate_project.get("conditions", [])
+          summary("quality_gate", http_status=status,
+                  status=gate_project.get("status"),
+                  condition_count=len(conditions),
+                  sample_condition_fields=sorted(conditions[0].keys()) if conditions else [])
+
+          status, prs = get("pull_request_analyses", "project_pull_requests/list",
+                            {"project": project})
+          pr_rows = prs.get("pullRequests", []) if isinstance(prs, dict) else []
+          summary("pull_request_analyses", http_status=status,
+                  returned=len(pr_rows),
+                  sample_fields=sorted(pr_rows[0].keys()) if pr_rows else [],
+                  matching_pr_61=any(str(p.get("key")) == "61" for p in pr_rows))
+
+          status, analyses = get("main_branch_analysis_history", "project_analyses/search",
+                                 {"project": project, "branch": "main", "p": 1, "ps": 5})
+          analysis_rows = analyses.get("analyses", []) if isinstance(analyses, dict) else []
+          summary("main_branch_analysis_history", http_status=status,
+                  paging=analyses.get("paging"), returned=len(analysis_rows),
+                  sample_fields=sorted(analysis_rows[0].keys()) if analysis_rows else [])
+
+          if issue_rows and first_issue.get("rule"):
+              status, rule = get("rule_detail_sample", "rules/show",
+                                 {"key": first_issue["rule"]})
+              rule_obj = rule.get("rule", {}) if isinstance(rule, dict) else {}
+              summary("rule_detail", http_status=status,
+                      rule_present=bool(rule_obj),
+                      fields=sorted(rule_obj.keys()) if rule_obj else [])
+
+          if hotspot_rows and hotspot_rows[0].get("key"):
+              status, detail = get("hotspot_detail_sample", "hotspots/show",
+                                   {"hotspot": hotspot_rows[0]["key"]})
+              hotspot_obj = detail.get("hotspot", {}) if isinstance(detail, dict) else {}
+              summary("hotspot_detail", http_status=status,
+                      hotspot_present=bool(hotspot_obj),
+                      fields=sorted(hotspot_obj.keys()) if hotspot_obj else [])
+
+          print("Probe finished. All requests were HTTP GET; no Sonar data was changed.")
+          PY
