@@ -15,40 +15,40 @@ concurrency:
 
 jobs:
   read-only-api-probe:
-    name: Read-only branch baseline API diagnosis
+    name: Read-only parent PR baseline feasibility
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - name: Diagnose target branch API access
+      - name: Verify parent PR analysis as a possible stacked-PR baseline
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: https://sonarcloud.io
           SONAR_PROJECT_KEY: Stryker-maker_vehicle_scraper
-          SONAR_TARGET_BRANCH: ai/pr36-deepsource-remediation-20261103
+          SONAR_PR: "61"
+          SONAR_PARENT_PR: "36"
         run: |
           python - <<'PY'
           import json, os, sys, urllib.error, urllib.parse, urllib.request
           token = os.environ.get("SONAR_TOKEN", "")
           base = os.environ["SONAR_HOST_URL"].rstrip("/") + "/api"
           project = os.environ["SONAR_PROJECT_KEY"]
-          branch = os.environ["SONAR_TARGET_BRANCH"]
+          pr = os.environ["SONAR_PR"]
+          parent = os.environ["SONAR_PARENT_PR"]
           if not token:
               print("FATAL: SONAR_TOKEN unavailable")
               sys.exit(2)
           print("::add-mask::" + token)
 
-          def get(label, path, params):
+          def get(path, params):
               url = base + "/" + path + "?" + urllib.parse.urlencode(params)
               req = urllib.request.Request(url, headers={
                   "Authorization": "Bearer " + token,
                   "Accept": "application/json",
-                  "User-Agent": "vehicle-scraper-read-only-sonar-branch-diagnostic"
+                  "User-Agent": "vehicle-scraper-read-only-sonar-parent-pr-probe"
               }, method="GET")
               try:
                   with urllib.request.urlopen(req, timeout=25) as r:
-                      raw = r.read()
-                      data = json.loads(raw.decode("utf-8"))
-                      return r.status, data, None
+                      return r.status, json.loads(r.read().decode("utf-8")), []
               except urllib.error.HTTPError as e:
                   try:
                       body = json.loads(e.read().decode("utf-8"))
@@ -63,51 +63,68 @@ jobs:
           def emit(name, **fields):
               print(json.dumps({"result": name, **fields}, sort_keys=True))
 
-          status, branches, errors = get("branch_list", "project_branches/list",
-                                         {"project": project})
-          rows = branches.get("branches", []) if isinstance(branches, dict) else []
-          matched = [x for x in rows if x.get("name") == branch]
-          emit("project_branch_list", http_status=status,
-               branch_count=len(rows), target_branch_present=bool(matched),
-               target_branch_fields=sorted(matched[0].keys()) if matched else [],
-               target_branch_name=matched[0].get("name") if matched else None,
-               target_branch_type=matched[0].get("type") if matched else None,
-               target_branch_analysis_date=matched[0].get("analysisDate") if matched else None,
-               errors=errors or [])
+          status, prs, errors = get("project_pull_requests/list", {"project": project})
+          rows = prs.get("pullRequests", [])
+          for number in (pr, parent):
+              row = next((x for x in rows if str(x.get("key")) == number), {})
+              emit("pr_analysis_metadata_" + number, http_status=status,
+                   found=bool(row), key=row.get("key"), branch=row.get("branch"),
+                   base=row.get("base"), target=row.get("target"),
+                   commit_sha=row.get("commit", {}).get("sha"),
+                   analysis_date=row.get("analysisDate"),
+                   available_fields=sorted(row.keys()) if row else [],
+                   errors=errors or [])
 
-          tests = [
-              ("target_branch_issues", "issues/search",
-               {"componentKeys": project, "branch": branch, "p": 1, "ps": 1}),
-              ("target_branch_quality_gate", "qualitygates/project_status",
-               {"projectKey": project, "branch": branch}),
-              ("target_branch_measures", "measures/component",
-               {"component": project, "metricKeys": "ncloc,complexity",
-                "branch": branch}),
-              ("target_branch_analysis_history", "project_analyses/search",
-               {"project": project, "branch": branch, "p": 1, "ps": 1}),
-              ("main_branch_issues_control", "issues/search",
-               {"componentKeys": project, "branch": "main", "p": 1, "ps": 1})
-          ]
-          for label, path, params in tests:
-              status, data, errors = get(label, path, params)
-              if path == "issues/search":
-                  paging = data.get("paging", {})
+          def collect(label, scope):
+              size, page, total, keys, duplicate_count = 100, 1, None, [], 0
+              while True:
+                  http, data, errors = get("issues/search", {
+                      "componentKeys": project, "p": page, "ps": size,
+                      "additionalFields": "_all", **scope})
+                  if http != 200:
+                      emit(label, http_status=http, complete=False,
+                           pages=page-1, returned=len(keys), unique=len(set(keys)),
+                           errors=errors)
+                      return False
                   records = data.get("issues", [])
-                  fields = {"declared_total": paging.get("total"),
-                            "returned": len(records)}
-              elif path == "qualitygates/project_status":
-                  ps = data.get("projectStatus", {})
-                  fields = {"quality_gate_status": ps.get("status"),
-                            "condition_count": len(ps.get("conditions", []))}
-              elif path == "measures/component":
-                  measures = data.get("component", {}).get("measures", [])
-                  fields = {"returned_metrics": sorted(x.get("metric") for x in measures)}
-              else:
-                  rows = data.get("analyses", [])
-                  fields = {"returned": len(rows),
-                            "analysis_fields": sorted(rows[0].keys()) if rows else [],
-                            "revision": rows[0].get("revision") if rows else None}
-              emit(label, http_status=status, **fields, errors=errors or [])
+                  paging = data.get("paging", {})
+                  total = paging.get("total", data.get("total"))
+                  for item in records:
+                      key = item.get("key")
+                      if key:
+                          if key in keys:
+                              duplicate_count += 1
+                          keys.append(key)
+                  if total is None or not records or page * size >= total:
+                      break
+                  page += 1
+                  if page > 200:
+                      break
+              complete = total is not None and len(keys) == total and len(set(keys)) == len(keys)
+              emit(label, http_status=200, declared_total=total, pages=page,
+                   returned=len(keys), unique=len(set(keys)),
+                   duplicate_keys=duplicate_count, complete=complete)
+              return complete
 
+          parent_complete = collect("parent_pr_36_findings", {"pullRequest": parent})
+          main_complete = collect("main_baseline_findings", {"branch": "main"})
+          for label, scope in [("parent_pr_36", {"pullRequest": parent}),
+                               ("main", {"branch": "main"})]:
+              status, data, errors = get("qualitygates/project_status",
+                                         {"projectKey": project, **scope})
+              gate = data.get("projectStatus", {})
+              emit(label + "_quality_gate", http_status=status,
+                   status=gate.get("status"),
+                   condition_count=len(gate.get("conditions", [])), errors=errors)
+              status, data, errors = get("measures/component", {
+                  "component": project,
+                  "metricKeys": "ncloc,complexity,cognitive_complexity,duplicated_lines,duplicated_blocks,coverage,bugs,vulnerabilities,code_smells",
+                  **scope})
+              measures = data.get("component", {}).get("measures", [])
+              emit(label + "_measures", http_status=status,
+                   returned_metrics=sorted(x.get("metric") for x in measures),
+                   errors=errors)
+          emit("summary", parent_pr_findings_complete=parent_complete,
+               main_findings_complete=main_complete)
           print("Diagnostic completed. GET-only requests; no Sonar data was modified.")
           PY
