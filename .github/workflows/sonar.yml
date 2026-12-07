@@ -84,8 +84,8 @@ jobs:
             PR_NUMBER=""
             target_branch="main"
           fi
-          payload=$(python3 -c 'import json,os; print(json.dumps({"event_type":"sonar-analysis-completed","client_payload":{"scope":os.environ["SCOPE"],"pull_request":os.environ["PR_NUMBER"],"source_commit":os.environ["SOURCE_SHA"],"source_run_id":os.environ["SOURCE_RUN_ID"],"source_event":os.environ["EVENT_NAME"],"target_branch":os.environ["TARGET_BRANCH"]}}))' \
-            SCOPE="$scope" PR_NUMBER="$PR_NUMBER" SOURCE_SHA="$SOURCE_SHA" SOURCE_RUN_ID="$SOURCE_RUN_ID" EVENT_NAME="$EVENT_NAME" TARGET_BRANCH="$target_branch")
+          payload=$(SCOPE="$scope" PR_NUMBER="$PR_NUMBER" SOURCE_SHA="$SOURCE_SHA" SOURCE_RUN_ID="$SOURCE_RUN_ID" EVENT_NAME="$EVENT_NAME" TARGET_BRANCH="$target_branch" \
+            python3 -c 'import json,os; print(json.dumps({"event_type":"sonar-analysis-completed","client_payload":{"scope":os.environ["SCOPE"],"pull_request":os.environ["PR_NUMBER"],"source_commit":os.environ["SOURCE_SHA"],"source_run_id":os.environ["SOURCE_RUN_ID"],"source_event":os.environ["EVENT_NAME"],"target_branch":os.environ["TARGET_BRANCH"]}}))')
           status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
             --request POST \
             --header "Accept: application/vnd.github+json" \
