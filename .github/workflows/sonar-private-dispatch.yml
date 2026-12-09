@@ -18,7 +18,7 @@ jobs:
         github.event.workflow_run.head_branch == 'main'))
     runs-on: ubuntu-24.04
     steps:
-      - name: Send routing metadata to private bridge
+      - name: Diagnose bridge token access and send routing metadata
         env:
           BRIDGE_DISPATCH_TOKEN: ${{ secrets.SONAR_BRIDGE_DISPATCH_TOKEN }}
         run: |
@@ -59,36 +59,87 @@ jobs:
           }))
           PY
           )
-          response_file=$(mktemp)
-          trap 'rm -f "$response_file"' EXIT
-          status=$(curl --silent --show-error --output "$response_file" --write-out '%{http_code}' \
-            --request POST \
-            --header "Accept: application/vnd.github+json" \
-            --header "Authorization: Bearer $BRIDGE_DISPATCH_TOKEN" \
-            --header "X-GitHub-Api-Version: 2022-11-28" \
-            --header "Content-Type: application/json" \
-            --data "$payload" \
-            https://api.github.com/repos/Stryker-maker/Sonar-bridge/dispatches)
-          if [ "$status" != "204" ]; then
-            echo "GitHub repository dispatch failed (HTTP $status)."
-            RESPONSE_FILE="$response_file" python3 - <<'PY'
+
+          work_dir=$(mktemp -d)
+          trap 'rm -rf "$work_dir"' EXIT
+          api_base="https://api.github.com"
+          common_headers=(
+            --header "Accept: application/vnd.github+json"
+            --header "Authorization: Bearer $BRIDGE_DISPATCH_TOKEN"
+            --header "X-GitHub-Api-Version: 2022-11-28"
+          )
+
+          echo "Checking PAT authentication (GET /user)..."
+          user_status=$(curl --silent --show-error --output "$work_dir/user.json" \
+            --write-out '%{http_code}' --dump-header "$work_dir/user.headers" \
+            "${common_headers[@]}" "$api_base/user")
+          echo "GET /user HTTP $user_status"
+          if [ "$user_status" = "200" ]; then
+            USER_FILE="$work_dir/user.json" python3 - <<'PY'
           import json
           import os
           from pathlib import Path
 
-          raw = Path(os.environ["RESPONSE_FILE"]).read_text(encoding="utf-8", errors="replace")
+          data = json.loads(Path(os.environ["USER_FILE"]).read_text(encoding="utf-8"))
+          print(f"Authenticated GitHub account: login={data.get('login', 'unknown')}, id={data.get('id', 'unknown')}")
+          PY
+          else
+            echo "PAT authentication check did not return HTTP 200."
+          fi
+
+          echo "Checking private bridge repository access (GET /repos/Stryker-maker/Sonar-bridge)..."
+          repo_status=$(curl --silent --show-error --output "$work_dir/repo.json" \
+            --write-out '%{http_code}' --dump-header "$work_dir/repo.headers" \
+            "${common_headers[@]}" "$api_base/repos/Stryker-maker/Sonar-bridge")
+          echo "GET bridge repository HTTP $repo_status"
+          if [ "$repo_status" = "200" ]; then
+            REPO_FILE="$work_dir/repo.json" python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          data = json.loads(Path(os.environ["REPO_FILE"]).read_text(encoding="utf-8"))
+          print(f"Bridge repository access confirmed: {data.get('full_name', 'unknown')}; private={data.get('private', 'unknown')}")
+          PY
+          else
+            echo "Private bridge repository access was not confirmed."
+          fi
+
+          echo "Attempting repository dispatch..."
+          dispatch_status=$(curl --silent --show-error --output "$work_dir/dispatch.json" \
+            --write-out '%{http_code}' --dump-header "$work_dir/dispatch.headers" \
+            --request POST "${common_headers[@]}" \
+            --header "Content-Type: application/json" \
+            --data "$payload" \
+            "$api_base/repos/Stryker-maker/Sonar-bridge/dispatches")
+          if [ "$dispatch_status" != "204" ]; then
+            echo "GitHub repository dispatch failed (HTTP $dispatch_status)."
+            DISPATCH_FILE="$work_dir/dispatch.json" python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
           try:
-              body = json.loads(raw)
+              data = json.loads(Path(os.environ["DISPATCH_FILE"]).read_text(encoding="utf-8", errors="replace"))
           except json.JSONDecodeError:
-              print("GitHub returned a non-JSON error response.")
+              print("GitHub returned a non-JSON dispatch error response.")
           else:
-              message = body.get("message", "No error message was provided.")
+              message = data.get("message", "No error message was provided.")
               if not isinstance(message, str):
                   message = "GitHub returned an unrecognized error message."
-              token = os.environ.get("BRIDGE_DISPATCH_TOKEN", "")
-              if token:
-                  message = message.replace(token, "[REDACTED]")
               print(f"GitHub API error: {message}")
+          PY
+            DISPATCH_HEADERS="$work_dir/dispatch.headers" python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          for line in Path(os.environ["DISPATCH_HEADERS"]).read_text(encoding="utf-8", errors="replace").splitlines():
+              if line.lower().startswith("x-accepted-github-permissions:"):
+                  value = line.split(":", 1)[1].strip()
+                  print(f"X-Accepted-GitHub-Permissions: {value}")
+                  break
+          else:
+              print("X-Accepted-GitHub-Permissions header was not present.")
           PY
             exit 1
           fi
