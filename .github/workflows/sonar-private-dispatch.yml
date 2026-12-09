@@ -127,6 +127,9 @@ jobs:
               message = data.get("message", "No error message was provided.")
               if not isinstance(message, str):
                   message = "GitHub returned an unrecognized error message."
+              token = os.environ.get("BRIDGE_DISPATCH_TOKEN", "")
+              if token:
+                  message = message.replace(token, "[REDACTED]")
               print(f"GitHub API error: {message}")
           PY
             DISPATCH_HEADERS="$work_dir/dispatch.headers" python3 - <<'PY'
