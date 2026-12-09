@@ -59,7 +59,9 @@ jobs:
           }))
           PY
           )
-          status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+          response_file=$(mktemp)
+          trap 'rm -f "$response_file"' EXIT
+          status=$(curl --silent --show-error --output "$response_file" --write-out '%{http_code}' \
             --request POST \
             --header "Accept: application/vnd.github+json" \
             --header "Authorization: Bearer $BRIDGE_DISPATCH_TOKEN" \
@@ -67,5 +69,27 @@ jobs:
             --header "Content-Type: application/json" \
             --data "$payload" \
             https://api.github.com/repos/Stryker-maker/Sonar-bridge/dispatches)
-          test "$status" = "204"
+          if [ "$status" != "204" ]; then
+            echo "GitHub repository dispatch failed (HTTP $status)."
+            RESPONSE_FILE="$response_file" python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          raw = Path(os.environ["RESPONSE_FILE"]).read_text(encoding="utf-8", errors="replace")
+          try:
+              body = json.loads(raw)
+          except json.JSONDecodeError:
+              print("GitHub returned a non-JSON error response.")
+          else:
+              message = body.get("message", "No error message was provided.")
+              if not isinstance(message, str):
+                  message = "GitHub returned an unrecognized error message."
+              token = os.environ.get("BRIDGE_DISPATCH_TOKEN", "")
+              if token:
+                  message = message.replace(token, "[REDACTED]")
+              print(f"GitHub API error: {message}")
+          PY
+            exit 1
+          fi
           echo "Private report collection request accepted."
