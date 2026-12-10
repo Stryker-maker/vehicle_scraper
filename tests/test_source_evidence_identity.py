@@ -184,6 +184,7 @@ class SourceEvidenceIdentityTests(unittest.TestCase):
                 self.assertIsNone(evidence_error)
                 self.assertIsNone(identity_error)
                 self.assertEqual(identity["observed_current_count"], 2)
+                self.assertEqual(identity["artifacts"], {"state": "identity.json"})
                 self.assertEqual(failures, [])
                 self.assertEqual(events, ["evidence", "identity"])
                 self.assertEqual(evidence_calls[0]["run_id"], "run-123")
