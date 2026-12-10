@@ -166,9 +166,9 @@ class SourceEvidenceIdentityTests(unittest.TestCase):
                 (result, failures, events, _, identity_calls, _) = self._run(
                     source, identity_error=RuntimeError("identity failed")
                 )
-                _evidence, evidence_error, identity, identity_error = result
+                __evidence, evidence_error, identity, identity_error = result
                 self.assertIsNone(evidence_error)
-                self.assertTrue(evidence["reconciled"])
+                self.assertTrue(_evidence["reconciled"])
                 self.assertEqual(identity["identity_lifecycle_schema_version"], 8)
                 self.assertEqual(identity_error, "RuntimeError: identity failed")
                 self.assertEqual(failures, ["identity_lifecycle_failed"])
