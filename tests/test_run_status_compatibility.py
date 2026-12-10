@@ -155,7 +155,7 @@ class RunStatusCompatibilityMetadataTests(unittest.TestCase):
         self.assertEqual(status["execution_status"], "success")
         self.assertEqual(status["collection_scope"], "full")
         self.assertEqual(status["compatibility_fingerprint"], written["compatibility_fingerprint"])
-        self.assertEqual(status["identity_lifecycle_status"], "success")
+        self.assertEqual(status["identity_lifecycle_status"], "updated")
         self.assertEqual(status["identity_observed_current_count"], 1)
         self.assertEqual(
             status["identity_lifecycle_artifacts"],
@@ -171,7 +171,7 @@ class RunStatusCompatibilityMetadataTests(unittest.TestCase):
         self.assertEqual(status["execution_status"], "success")
         self.assertEqual(status["collection_scope"], "full")
         self.assertEqual(status["compatibility_fingerprint"], written["compatibility_fingerprint"])
-        self.assertEqual(status["identity_lifecycle_status"], "success")
+        self.assertEqual(status["identity_lifecycle_status"], "updated")
         self.assertEqual(status["identity_observed_current_count"], 1)
         self.assertEqual(
             status["identity_lifecycle_artifacts"],
