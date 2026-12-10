@@ -196,9 +196,6 @@ class SourceRunnerCommonTests(unittest.TestCase):
         self.assertEqual(result, {"source": "kijiji"})
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class SourceEvidenceAndIdentityTests(unittest.TestCase):
     ROOT = Path("/repository")
@@ -412,3 +409,70 @@ class SourceEvidenceAndIdentityTests(unittest.TestCase):
                 self.assertEqual(
                     events, ["empty_evidence", "evidence_builder", "identity_updater"]
                 )
+
+
+    def test_all_evidence_failures_keep_original_append_order(self):
+        for source in ("autotrader", "kijiji"):
+            with self.subTest(source=source):
+                evidence = self._valid_evidence()
+                evidence.update(
+                    reconciled=False,
+                    pagination_complete=False,
+                    accepted_records=0,
+                )
+                (
+                    (_, evidence_error, identity, identity_error),
+                    failures, _, _, builder, updater, events,
+                ) = self._run_case(source, evidence, current_rows=1)
+                self.assertIsNone(evidence_error)
+                self.assertIsNone(identity_error)
+                self.assertEqual(
+                    failures,
+                    [
+                        "evidence_reconciliation_failed",
+                        "pagination_incomplete",
+                        "no_accepted_records",
+                        "accepted_output_count_mismatch",
+                    ],
+                )
+                self.assertEqual(identity["observed_current_count"], 0)
+                builder.assert_called_once()
+                updater.assert_not_called()
+                self.assertEqual(events, ["empty_evidence", "evidence_builder"])
+
+    def test_preexisting_failure_prevents_identity_update(self):
+        for source in ("autotrader", "kijiji"):
+            with self.subTest(source=source):
+                evidence = self._valid_evidence()
+                events = []
+                empty = {"empty_evidence_for": source}
+                factory = Mock(side_effect=lambda: (events.append("empty"), empty)[1])
+                builder = Mock(
+                    side_effect=lambda **kwargs: (events.append("builder"), evidence)[1]
+                )
+                updater = Mock()
+                failures = ["collector_command_failed"]
+                result = build_source_evidence_and_identity(
+                    root=self.ROOT,
+                    config=self.CONFIG,
+                    source=source,
+                    active_run=self.ACTIVE_RUN,
+                    completed_at=self.COMPLETED_AT,
+                    fresh=True,
+                    validation={"schema_valid": True},
+                    current_rows=1,
+                    failures=failures,
+                    empty_evidence_factory=factory,
+                    evidence_builder=builder,
+                    identity_updater=updater,
+                    identity_schema_version=IDENTITY_LIFECYCLE_SCHEMA_VERSION,
+                )
+                self.assertEqual(failures, ["collector_command_failed"])
+                self.assertIs(result[0], evidence)
+                self.assertEqual(result[2]["observed_current_count"], 0)
+                updater.assert_not_called()
+                self.assertEqual(events, ["empty", "builder"])
+
+
+if __name__ == "__main__":
+    unittest.main()
