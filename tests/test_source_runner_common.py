@@ -1,12 +1,17 @@
+import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from autotrader_run import run_autotrader
 from identity_lifecycle import IDENTITY_LIFECYCLE_SCHEMA_VERSION
+from kijiji_run import run_kijiji
 from source_runner_common import (
     assess_source_output,
     build_source_evidence_and_identity,
@@ -148,25 +153,157 @@ class SourceRunnerCommonTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "within the repository root"):
                 resolve_config_path(root, link)
 
-    def test_restore_config_if_mutated_revalidates_path_before_write(self):
+    def test_restore_config_if_mutated_rejects_symlink_without_writing_outside(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "repository"
             root.mkdir()
             outside = Path(directory) / "outside.json"
-            original = b'{"outside": true}'
             outside.write_bytes(b'{"outside": false}')
+            config = root / "vehicle.json"
+            config.symlink_to(outside)
             failures = []
 
-            with (
-                patch.object(
-                    Path, "write_bytes", side_effect=AssertionError("outside file write")
-                ),
-                self.assertRaisesRegex(ValueError, "within the repository root"),
+            with patch.object(
+                Path, "write_bytes", side_effect=AssertionError("outside file write")
             ):
-                restore_config_if_mutated(root, outside, original, failures)
+                isolated = restore_config_if_mutated(
+                    root, config, b'{"approved": true}', failures
+                )
 
+            self.assertFalse(isolated)
+            self.assertTrue(config.is_symlink())
             self.assertEqual(outside.read_bytes(), b'{"outside": false}')
-            self.assertEqual(failures, [])
+            self.assertEqual(failures, ["approved_config_path_rejected"])
+
+    def test_rejected_config_symlink_completes_runner_rollback_and_status(self):
+        config = {
+            "schema_version": 2,
+            "vehicle_key": "test_vehicle",
+            "make": "Test",
+            "model": "Vehicle",
+            "criteria": {
+                "min_year": 2000, "max_year": 2030,
+                "max_price_cad": 100000, "fuel": "Gas", "engine": "",
+            },
+            "origin": {
+                "home_city": "Red Deer, AB",
+                "home_coords": [52.2681, -113.8112],
+                "max_distance_km": 800,
+            },
+            "sources": {
+                "autotrader": {
+                    "make": "test", "model": "vehicle",
+                    "search_locations": ["Calgary, AB"],
+                },
+                "kijiji": {
+                    "make": "Test", "model": "Vehicle",
+                    "search_locations": ["Edmonton, AB"],
+                },
+            },
+        }
+        evidence = {
+            "reconciled": True,
+            "pagination_complete": True,
+            "accepted_records": 1,
+            "fetched_records": 1,
+            "normalized_records": 1,
+            "rejected_records": 0,
+            "parse_failures": 0,
+            "fetched_record_scope": "test",
+            "source_fetch_completeness": "complete",
+            "artifacts": {"accepted": "accepted.jsonl"},
+            "source_adapter_artifacts": {},
+        }
+        identity = {
+            "observed_current_count": 1,
+            "tracked_listing_count": 1,
+            "new_listing_count": 1,
+            "reappeared_listing_count": 0,
+            "missing_listing_count": 0,
+            "retired_listing_count": 0,
+            "transition_event_count": 1,
+            "artifacts": {
+                "snapshot": "identity/snapshot.json",
+                "events": "identity/events.jsonl",
+            },
+        }
+        validation = {"row_count": 1, "schema_valid": True}
+        quality = {
+            "data_quality_status": "ok",
+            "quality_warning_rows": 0,
+            "quality_warning_count": 0,
+            "quality_warning_summary": {},
+        }
+
+        for runner, module_name, source in (
+            (run_autotrader, "autotrader_run", "autotrader"),
+            (run_kijiji, "kijiji_run", "kijiji"),
+        ):
+            with self.subTest(source=source), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                config_path = root / "config.json"
+                config_path.write_text(json.dumps(config), encoding="utf-8")
+                outside = root.parent / f"{source}-outside.json"
+                outside.write_text('{"outside": true}', encoding="utf-8")
+                status_path = root / "status.json"
+                output_path = root / "output.csv"
+                identity_before = {"prior_identity": "snapshot"}
+                captured = {}
+
+                def replace_config_with_symlink(*args, **kwargs):
+                    config_path.unlink()
+                    config_path.symlink_to(outside)
+                    return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+                def persist_status(path, value):
+                    captured["status"] = value
+                    Path(path).write_text(json.dumps(value), encoding="utf-8")
+
+                with (
+                    patch.dict(os.environ, {"COLLECTION_SCOPE": "full"}, clear=False),
+                    patch(
+                        "collector_execution.subprocess.run",
+                        side_effect=replace_config_with_symlink,
+                    ),
+                    patch(f"{module_name}.file_signature", return_value=(1, 1)),
+                    patch("source_runner_common.file_signature", return_value=(2, 2)),
+                    patch("source_runner_common.validate_csv", return_value=validation),
+                    patch(f"{module_name}.expected_output_path", return_value=output_path),
+                    patch(f"{module_name}.source_status_path", return_value=status_path),
+                    patch(f"{module_name}.snapshot_artifacts", return_value=identity_before),
+                    patch(
+                        f"{module_name}.build_{source}_canonical_evidence",
+                        return_value=evidence,
+                    ),
+                    patch(
+                        f"{module_name}.update_source_identity_lifecycle",
+                        return_value=identity,
+                    ),
+                    patch(f"{module_name}.restore_artifacts") as restore_identity,
+                    patch(
+                        f"{module_name}.validate_invocation_archive_output",
+                        return_value="archive.csv",
+                    ),
+                    patch("source_runner_common.analyze_csv_quality", return_value=quality),
+                    patch(f"{module_name}.write_json", side_effect=persist_status),
+                ):
+                    status = runner(
+                        root=root, config_path=config_path,
+                        command=["fake"], run_id="run-1",
+                    )
+
+                self.assertEqual(status["execution_status"], "degraded")
+                self.assertEqual(
+                    status["failure_reasons"], ["approved_config_path_rejected"]
+                )
+                self.assertFalse(status["config_isolated"])
+                self.assertEqual(status["identity_lifecycle_status"], "not_updated")
+                restore_identity.assert_called_once_with(identity_before)
+                self.assertEqual(captured["status"], status)
+                self.assertTrue(status_path.is_file())
+                self.assertTrue(config_path.is_symlink())
+                self.assertEqual(outside.read_text(encoding="utf-8"), '{"outside": true}')
+
 
     def test_quality_report_skips_stale_and_unavailable_data(self):
         with tempfile.TemporaryDirectory() as directory:
