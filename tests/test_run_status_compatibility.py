@@ -114,7 +114,11 @@ class RunStatusCompatibilityMetadataTests(unittest.TestCase):
         return {
             "observed_current_count": 1, "tracked_listing_count": 1, "new_listing_count": 1,
             "reappeared_listing_count": 0, "missing_listing_count": 0, "retired_listing_count": 0,
-            "transition_event_count": 1, "artifacts": {},
+            "transition_event_count": 1,
+            "artifacts": {
+                "snapshot": "identity/snapshot.json",
+                "events": "identity/events.jsonl",
+            },
         }
 
     def _run_with_patches(self, runner, module_name, evidence):
@@ -151,6 +155,12 @@ class RunStatusCompatibilityMetadataTests(unittest.TestCase):
         self.assertEqual(status["execution_status"], "success")
         self.assertEqual(status["collection_scope"], "full")
         self.assertEqual(status["compatibility_fingerprint"], written["compatibility_fingerprint"])
+        self.assertEqual(status["identity_lifecycle_status"], "success")
+        self.assertEqual(status["identity_observed_current_count"], 1)
+        self.assertEqual(
+            status["identity_lifecycle_artifacts"],
+            self._identity()["artifacts"],
+        )
         self.assertEqual(status["compatibility_identity"]["query_locations"], ["edmonton, ab"])
         self.assertEqual(status["compatibility_identity"]["location_registry_version"], LOCATION_REGISTRY_VERSION)
         self.assertEqual(status["compatibility_identity"]["adapter_schema_version"], KIJIJI_ADAPTER_SCHEMA_VERSION)
@@ -161,6 +171,12 @@ class RunStatusCompatibilityMetadataTests(unittest.TestCase):
         self.assertEqual(status["execution_status"], "success")
         self.assertEqual(status["collection_scope"], "full")
         self.assertEqual(status["compatibility_fingerprint"], written["compatibility_fingerprint"])
+        self.assertEqual(status["identity_lifecycle_status"], "success")
+        self.assertEqual(status["identity_observed_current_count"], 1)
+        self.assertEqual(
+            status["identity_lifecycle_artifacts"],
+            self._identity()["artifacts"],
+        )
         self.assertIsNone(status["compatibility_identity"]["location_registry_version"])
         self.assertEqual(status["compatibility_identity"]["adapter_schema_version"], AUTOTRADER_ADAPTER_SCHEMA_VERSION)
 
