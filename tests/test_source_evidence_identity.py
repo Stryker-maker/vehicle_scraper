@@ -92,7 +92,7 @@ class SourceEvidenceIdentityTests(unittest.TestCase):
                 (result, failures, events, evidence_calls, identity_calls,
                  empty_factory) = self._run(source, evidence_error=error)
                 _evidence, evidence_error, identity, identity_error = result
-                self.assertEqual(evidence, {"empty_for": source})
+                self.assertEqual(_evidence, {"empty_for": source})
                 self.assertEqual(evidence_error, "RuntimeError: evidence failed")
                 self.assertEqual(identity["identity_lifecycle_schema_version"], 8)
                 self.assertIsNone(identity_error)
