@@ -235,6 +235,13 @@ class SourceRunnerCommonTests(unittest.TestCase):
             "quality_warning_summary": {},
         }
 
+        def make_status_persister(captured_status):
+            def persist_status(path, value):
+                captured_status["status"] = value
+                Path(path).write_text(json.dumps(value), encoding="utf-8")
+
+            return persist_status
+
         for runner, module_name, source in (
             (run_autotrader, "autotrader_run", "autotrader"),
             (run_kijiji, "kijiji_run", "kijiji"),
@@ -259,9 +266,7 @@ class SourceRunnerCommonTests(unittest.TestCase):
                     _config_path.symlink_to(_outside)
                     return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-                def persist_status(path, value, _captured=captured):
-                    _captured["status"] = value
-                    Path(path).write_text(json.dumps(value), encoding="utf-8")
+                persist_status = make_status_persister(captured)
 
                 with (
                     patch.dict(os.environ, {"COLLECTION_SCOPE": "full"}, clear=False),
