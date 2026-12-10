@@ -33,7 +33,6 @@ from source_runner_common import (
     build_source_evidence_and_identity,
     collector_quality_report,
     collector_status_name,
-    empty_identity,
     restore_config_if_mutated,
     resolve_config_path,
 )
