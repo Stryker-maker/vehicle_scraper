@@ -30,6 +30,7 @@ from phase1_common import (
 )
 from source_runner_common import (
     assess_source_output,
+    build_source_evidence_and_identity,
     collector_quality_report,
     collector_status_name,
     empty_identity,
