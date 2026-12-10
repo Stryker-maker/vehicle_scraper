@@ -80,8 +80,14 @@ jobs:
           import os
           from pathlib import Path
 
-          data = json.loads(Path(os.environ["USER_FILE"]).read_text(encoding="utf-8"))
-          print(f"Authenticated GitHub account: login={data.get('login', 'unknown')}, id={data.get('id', 'unknown')}")
+          try:
+              data = json.loads(Path(os.environ["USER_FILE"]).read_text(encoding="utf-8"))
+          except (OSError, UnicodeError, json.JSONDecodeError):
+              data = None
+          if isinstance(data, dict):
+              print(f"Authenticated GitHub account: login={data.get('login', 'unknown')}, id={data.get('id', 'unknown')}")
+          else:
+              print("Could not parse a valid JSON object from the PAT authentication response; continuing to dispatch.")
           PY
           else
             echo "PAT authentication check did not return HTTP 200."
@@ -98,8 +104,14 @@ jobs:
           import os
           from pathlib import Path
 
-          data = json.loads(Path(os.environ["REPO_FILE"]).read_text(encoding="utf-8"))
-          print(f"Bridge repository access confirmed: {data.get('full_name', 'unknown')}; private={data.get('private', 'unknown')}")
+          try:
+              data = json.loads(Path(os.environ["REPO_FILE"]).read_text(encoding="utf-8"))
+          except (OSError, UnicodeError, json.JSONDecodeError):
+              data = None
+          if isinstance(data, dict):
+              print(f"Bridge repository access confirmed: {data.get('full_name', 'unknown')}; private={data.get('private', 'unknown')}")
+          else:
+              print("Could not parse a valid JSON object from the bridge repository response; continuing to dispatch.")
           PY
           else
             echo "Private bridge repository access was not confirmed."
@@ -121,8 +133,10 @@ jobs:
 
           try:
               data = json.loads(Path(os.environ["DISPATCH_FILE"]).read_text(encoding="utf-8", errors="replace"))
-          except json.JSONDecodeError:
-              print("GitHub returned a non-JSON dispatch error response.")
+          except (OSError, UnicodeError, json.JSONDecodeError):
+              data = None
+          if not isinstance(data, dict):
+              print("GitHub returned an unreadable or non-object dispatch error response.")
           else:
               message = data.get("message", "No error message was provided.")
               if not isinstance(message, str):
