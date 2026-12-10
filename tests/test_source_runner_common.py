@@ -198,23 +198,28 @@ class SourceRunnerCommonTests(unittest.TestCase):
 
 
 class SourceEvidenceAndIdentityTests(unittest.TestCase):
-    ROOT = Path("/repository")
-    CONFIG = {"vehicle_key": "test_vehicle"}
     ACTIVE_RUN = "run-123"
     COMPLETED_AT = "2026-12-10T12:00:00Z"
-    IDENTITY = {
-        "observed_current_count": 1,
-        "tracked_listing_count": 1,
-        "new_listing_count": 1,
-        "reappeared_listing_count": 0,
-        "missing_listing_count": 0,
-        "retired_listing_count": 0,
-        "transition_event_count": 1,
-        "artifacts": {
-            "snapshot": "identity/snapshot.json",
-            "events": "identity/events.jsonl",
-        },
-    }
+
+    def setUp(self):
+        self.root = Path("/repository")
+        self.config = {"vehicle_key": "test_vehicle"}
+
+    @staticmethod
+    def _identity():
+        return {
+            "observed_current_count": 1,
+            "tracked_listing_count": 1,
+            "new_listing_count": 1,
+            "reappeared_listing_count": 0,
+            "missing_listing_count": 0,
+            "retired_listing_count": 0,
+            "transition_event_count": 1,
+            "artifacts": {
+                "snapshot": "identity/snapshot.json",
+                "events": "identity/events.jsonl",
+            },
+        }
 
     def _run_case(
         self,
@@ -241,14 +246,14 @@ class SourceEvidenceAndIdentityTests(unittest.TestCase):
             events.append("identity_updater")
             if identity_error is not None:
                 raise identity_error
-            return dict(self.IDENTITY)
+            return self._identity()
 
         evidence_builder = Mock(side_effect=build_evidence)
         identity_updater = Mock(side_effect=update_identity)
         failures = []
         result = build_source_evidence_and_identity(
-            root=self.ROOT,
-            config=self.CONFIG,
+            root=self.root,
+            config=self.config,
             source=source,
             active_run=self.ACTIVE_RUN,
             completed_at=self.COMPLETED_AT,
@@ -299,7 +304,7 @@ class SourceEvidenceAndIdentityTests(unittest.TestCase):
                 self.assertEqual(failures, ["canonical_evidence_failed"])
                 empty_factory.assert_called_once_with()
                 builder.assert_called_once_with(
-                    root=self.ROOT, config=self.CONFIG, run_id=self.ACTIVE_RUN,
+                    root=self.root, config=self.config, run_id=self.ACTIVE_RUN,
                     completed_at_utc=self.COMPLETED_AT,
                 )
                 updater.assert_not_called()
@@ -375,7 +380,7 @@ class SourceEvidenceAndIdentityTests(unittest.TestCase):
                 self.assertEqual(failures, ["identity_lifecycle_failed"])
                 builder.assert_called_once()
                 updater.assert_called_once_with(
-                    root=self.ROOT, config=self.CONFIG, source=source,
+                    root=self.root, config=self.config, source=source,
                     run_id=self.ACTIVE_RUN, observed_at_utc=self.COMPLETED_AT,
                     accepted_artifact="evidence/accepted.jsonl",
                     adapter_records_artifact="evidence/adapter-records.jsonl",
@@ -393,15 +398,15 @@ class SourceEvidenceAndIdentityTests(unittest.TestCase):
                 ) = self._run_case(source, self._valid_evidence())
                 self.assertEqual(evidence, self._valid_evidence())
                 self.assertIsNone(evidence_error)
-                self.assertEqual(identity, self.IDENTITY)
+                self.assertEqual(identity, self._identity())
                 self.assertIsNone(identity_error)
                 self.assertEqual(failures, [])
                 builder.assert_called_once_with(
-                    root=self.ROOT, config=self.CONFIG, run_id=self.ACTIVE_RUN,
+                    root=self.root, config=self.config, run_id=self.ACTIVE_RUN,
                     completed_at_utc=self.COMPLETED_AT,
                 )
                 updater.assert_called_once_with(
-                    root=self.ROOT, config=self.CONFIG, source=source,
+                    root=self.root, config=self.config, source=source,
                     run_id=self.ACTIVE_RUN, observed_at_utc=self.COMPLETED_AT,
                     accepted_artifact="evidence/accepted.jsonl",
                     adapter_records_artifact="evidence/adapter-records.jsonl",
@@ -446,15 +451,18 @@ class SourceEvidenceAndIdentityTests(unittest.TestCase):
                 evidence = self._valid_evidence()
                 events = []
                 empty = {"empty_evidence_for": source}
-                factory = Mock(side_effect=lambda: (events.append("empty"), empty)[1])
+                factory = Mock(side_effect=lambda events=events, empty=empty: (events.append("empty"), empty)[1])
                 builder = Mock(
-                    side_effect=lambda **kwargs: (events.append("builder"), evidence)[1]
+                    side_effect=lambda events=events, evidence=evidence, **kwargs: (
+                        events.append("builder"),
+                        evidence,
+                    )[1]
                 )
                 updater = Mock()
                 failures = ["collector_command_failed"]
                 result = build_source_evidence_and_identity(
-                    root=self.ROOT,
-                    config=self.CONFIG,
+                    root=self.root,
+                    config=self.config,
                     source=source,
                     active_run=self.ACTIVE_RUN,
                     completed_at=self.COMPLETED_AT,
