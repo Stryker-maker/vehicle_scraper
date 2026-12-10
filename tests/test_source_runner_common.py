@@ -240,10 +240,12 @@ class SourceRunnerCommonTests(unittest.TestCase):
             (run_kijiji, "kijiji_run", "kijiji"),
         ):
             with self.subTest(source=source), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
+                base = Path(directory)
+                root = base / "repository"
+                root.mkdir()
                 config_path = root / "config.json"
                 config_path.write_text(json.dumps(config), encoding="utf-8")
-                outside = root.parent / f"{source}-outside.json"
+                outside = base / "outside.json"
                 outside.write_text('{"outside": true}', encoding="utf-8")
                 status_path = root / "status.json"
                 output_path = root / "output.csv"
