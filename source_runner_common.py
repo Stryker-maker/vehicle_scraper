@@ -23,6 +23,54 @@ def empty_identity(schema_version: int) -> dict[str, Any]:
     }
 
 
+def _append_evidence_failures(
+    evidence: dict[str, Any], current_rows: int, failures: list[str]
+) -> None:
+    if evidence.get("reconciled") is not True:
+        failures.append("evidence_reconciliation_failed")
+    if evidence.get("pagination_complete") is not True:
+        failures.append("pagination_incomplete")
+    if int(evidence.get("accepted_records", 0)) < 1:
+        failures.append("no_accepted_records")
+    if int(evidence.get("accepted_records", 0)) != current_rows:
+        failures.append("accepted_output_count_mismatch")
+
+
+def _update_identity_if_eligible(
+    *,
+    identity: dict[str, Any],
+    identity_updater: Callable[..., dict[str, Any]],
+    root: Path,
+    config: dict[str, Any],
+    source: str,
+    active_run: str,
+    completed_at: str,
+    evidence: dict[str, Any],
+    current_rows: int,
+    failures: list[str],
+) -> tuple[dict[str, Any], str | None]:
+    if failures:
+        return identity, None
+    try:
+        identity = identity_updater(
+            root=root,
+            config=config,
+            source=source,
+            run_id=active_run,
+            observed_at_utc=completed_at,
+            accepted_artifact=str(evidence["artifacts"]["accepted"]),
+            adapter_records_artifact=str(
+                evidence.get("source_adapter_artifacts", {}).get("records") or ""
+            ) or None,
+        )
+    except Exception as exc:
+        failures.append("identity_lifecycle_failed")
+        return identity, f"{type(exc).__name__}: {exc}"
+    if int(identity.get("observed_current_count", -1)) != current_rows:
+        failures.append("identity_current_count_mismatch")
+    return identity, None
+
+
 def build_source_evidence_and_identity(
     *,
     root: Path,
@@ -55,34 +103,19 @@ def build_source_evidence_and_identity(
             evidence_error = f"{type(exc).__name__}: {exc}"
             failures.append("canonical_evidence_failed")
         else:
-            if evidence.get("reconciled") is not True:
-                failures.append("evidence_reconciliation_failed")
-            if evidence.get("pagination_complete") is not True:
-                failures.append("pagination_incomplete")
-            if int(evidence.get("accepted_records", 0)) < 1:
-                failures.append("no_accepted_records")
-            if int(evidence.get("accepted_records", 0)) != current_rows:
-                failures.append("accepted_output_count_mismatch")
-            if not failures:
-                try:
-                    identity = identity_updater(
-                        root=root,
-                        config=config,
-                        source=source,
-                        run_id=active_run,
-                        observed_at_utc=completed_at,
-                        accepted_artifact=str(evidence["artifacts"]["accepted"]),
-                        adapter_records_artifact=str(
-                            evidence.get("source_adapter_artifacts", {}).get("records")
-                            or ""
-                        ) or None,
-                    )
-                except Exception as exc:
-                    identity_error = f"{type(exc).__name__}: {exc}"
-                    failures.append("identity_lifecycle_failed")
-                else:
-                    if int(identity.get("observed_current_count", -1)) != current_rows:
-                        failures.append("identity_current_count_mismatch")
+            _append_evidence_failures(evidence, current_rows, failures)
+            identity, identity_error = _update_identity_if_eligible(
+                identity=identity,
+                identity_updater=identity_updater,
+                root=root,
+                config=config,
+                source=source,
+                active_run=active_run,
+                completed_at=completed_at,
+                evidence=evidence,
+                current_rows=current_rows,
+                failures=failures,
+            )
     return evidence, evidence_error, identity, identity_error
 
 
