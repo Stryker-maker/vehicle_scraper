@@ -252,13 +252,15 @@ class SourceRunnerCommonTests(unittest.TestCase):
                 identity_before = {"prior_identity": "snapshot"}
                 captured = {}
 
-                def replace_config_with_symlink(*args, **kwargs):
-                    config_path.unlink()
-                    config_path.symlink_to(outside)
+                def replace_config_with_symlink(
+                    *args, _config_path=config_path, _outside=outside, **kwargs
+                ):
+                    _config_path.unlink()
+                    _config_path.symlink_to(_outside)
                     return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-                def persist_status(path, value):
-                    captured["status"] = value
+                def persist_status(path, value, _captured=captured):
+                    _captured["status"] = value
                     Path(path).write_text(json.dumps(value), encoding="utf-8")
 
                 with (
