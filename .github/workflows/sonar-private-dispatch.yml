@@ -70,9 +70,14 @@ jobs:
           )
 
           echo "Checking PAT authentication (GET /user)..."
-          user_status=$(curl --silent --show-error --output "$work_dir/user.json" \
+          if user_status=$(curl --silent --show-error --output "$work_dir/user.json" \
             --write-out '%{http_code}' --dump-header "$work_dir/user.headers" \
-            "${common_headers[@]}" "$api_base/user")
+            "${common_headers[@]}" "$api_base/user"); then
+            :
+          else
+            user_status="000"
+            echo "GET /user diagnostic request failed at transport level; continuing to dispatch."
+          fi
           echo "GET /user HTTP $user_status"
           if [ "$user_status" = "200" ]; then
             USER_FILE="$work_dir/user.json" python3 - <<'PY'
@@ -94,9 +99,14 @@ jobs:
           fi
 
           echo "Checking private bridge repository access (GET /repos/Stryker-maker/Sonar-bridge)..."
-          repo_status=$(curl --silent --show-error --output "$work_dir/repo.json" \
+          if repo_status=$(curl --silent --show-error --output "$work_dir/repo.json" \
             --write-out '%{http_code}' --dump-header "$work_dir/repo.headers" \
-            "${common_headers[@]}" "$api_base/repos/Stryker-maker/Sonar-bridge")
+            "${common_headers[@]}" "$api_base/repos/Stryker-maker/Sonar-bridge"); then
+            :
+          else
+            repo_status="000"
+            echo "GET bridge repository diagnostic request failed at transport level; continuing to dispatch."
+          fi
           echo "GET bridge repository HTTP $repo_status"
           if [ "$repo_status" = "200" ]; then
             REPO_FILE="$work_dir/repo.json" python3 - <<'PY'
