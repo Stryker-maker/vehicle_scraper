@@ -81,46 +81,21 @@ def _build_autotrader_evidence_and_identity(
     current_rows: int,
     failures: list[str],
 ) -> tuple[dict[str, Any], str | None, dict[str, Any], str | None]:
-    evidence = _empty_evidence()
-    evidence_error: str | None = None
-    identity = empty_identity(IDENTITY_LIFECYCLE_SCHEMA_VERSION)
-    identity_error: str | None = None
-    if fresh and validation["schema_valid"]:
-        try:
-            evidence = build_autotrader_canonical_evidence(
-                root=root, config=config, run_id=active_run,
-                completed_at_utc=completed_at,
-            )
-        except Exception as exc:
-            evidence_error = f"{type(exc).__name__}: {exc}"
-            failures.append("canonical_evidence_failed")
-        else:
-            if evidence.get("reconciled") is not True:
-                failures.append("evidence_reconciliation_failed")
-            if evidence.get("pagination_complete") is not True:
-                failures.append("pagination_incomplete")
-            if int(evidence.get("accepted_records", 0)) < 1:
-                failures.append("no_accepted_records")
-            if int(evidence.get("accepted_records", 0)) != current_rows:
-                failures.append("accepted_output_count_mismatch")
-            if not failures:
-                try:
-                    identity = update_source_identity_lifecycle(
-                        root=root, config=config, source="autotrader",
-                        run_id=active_run, observed_at_utc=completed_at,
-                        accepted_artifact=str(evidence["artifacts"]["accepted"]),
-                        adapter_records_artifact=str(
-                            evidence.get("source_adapter_artifacts", {}).get("records")
-                            or ""
-                        ) or None,
-                    )
-                except Exception as exc:
-                    identity_error = f"{type(exc).__name__}: {exc}"
-                    failures.append("identity_lifecycle_failed")
-                else:
-                    if int(identity.get("observed_current_count", -1)) != current_rows:
-                        failures.append("identity_current_count_mismatch")
-    return evidence, evidence_error, identity, identity_error
+    return build_source_evidence_and_identity(
+        root=root,
+        config=config,
+        source="autotrader",
+        active_run=active_run,
+        completed_at=completed_at,
+        fresh=fresh,
+        validation=validation,
+        current_rows=current_rows,
+        failures=failures,
+        empty_evidence_factory=_empty_evidence,
+        evidence_builder=build_autotrader_canonical_evidence,
+        identity_updater=update_source_identity_lifecycle,
+        identity_schema_version=IDENTITY_LIFECYCLE_SCHEMA_VERSION,
+    )
 
 
 def run_autotrader(

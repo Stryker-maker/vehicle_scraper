@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from phase1_common import analyze_csv_quality, file_signature, validate_csv
 
@@ -20,6 +20,69 @@ def empty_identity(schema_version: int) -> dict[str, Any]:
         "transition_event_count": 0,
         "artifacts": {},
     }
+
+
+def build_source_evidence_and_identity(
+    *,
+    root: Path,
+    config: dict[str, Any],
+    source: str,
+    active_run: str,
+    completed_at: str,
+    fresh: bool,
+    validation: dict[str, Any],
+    current_rows: int,
+    failures: list[str],
+    empty_evidence_factory: Callable[[], dict[str, Any]],
+    evidence_builder: Callable[..., dict[str, Any]],
+    identity_updater: Callable[..., dict[str, Any]],
+    identity_schema_version: int,
+) -> tuple[dict[str, Any], str | None, dict[str, Any], str | None]:
+    evidence = empty_evidence_factory()
+    evidence_error: str | None = None
+    identity = empty_identity(identity_schema_version)
+    identity_error: str | None = None
+    if fresh and validation["schema_valid"]:
+        try:
+            evidence = evidence_builder(
+                root=root,
+                config=config,
+                run_id=active_run,
+                completed_at_utc=completed_at,
+            )
+        except Exception as exc:
+            evidence_error = f"{type(exc).__name__}: {exc}"
+            failures.append("canonical_evidence_failed")
+        else:
+            if evidence.get("reconciled") is not True:
+                failures.append("evidence_reconciliation_failed")
+            if evidence.get("pagination_complete") is not True:
+                failures.append("pagination_incomplete")
+            if int(evidence.get("accepted_records", 0)) < 1:
+                failures.append("no_accepted_records")
+            if int(evidence.get("accepted_records", 0)) != current_rows:
+                failures.append("accepted_output_count_mismatch")
+            if not failures:
+                try:
+                    identity = identity_updater(
+                        root=root,
+                        config=config,
+                        source=source,
+                        run_id=active_run,
+                        observed_at_utc=completed_at,
+                        accepted_artifact=str(evidence["artifacts"]["accepted"]),
+                        adapter_records_artifact=str(
+                            evidence.get("source_adapter_artifacts", {}).get("records")
+                            or ""
+                        ) or None,
+                    )
+                except Exception as exc:
+                    identity_error = f"{type(exc).__name__}: {exc}"
+                    failures.append("identity_lifecycle_failed")
+                else:
+                    if int(identity.get("observed_current_count", -1)) != current_rows:
+                        failures.append("identity_current_count_mismatch")
+    return evidence, evidence_error, identity, identity_error
 
 
 def assess_source_output(
