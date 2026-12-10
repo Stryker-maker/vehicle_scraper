@@ -180,7 +180,7 @@ class SourceEvidenceIdentityTests(unittest.TestCase):
             with self.subTest(source=source):
                 (result, failures, events, evidence_calls, identity_calls,
                  _) = self._run(source)
-                evidence, evidence_error, identity, identity_error = result
+                _evidence, evidence_error, identity, identity_error = result
                 self.assertIsNone(evidence_error)
                 self.assertIsNone(identity_error)
                 self.assertEqual(identity["observed_current_count"], 2)
