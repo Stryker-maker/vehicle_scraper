@@ -376,8 +376,10 @@ class SourceEvidenceAndIdentityTests(unittest.TestCase):
             "retired_listing_count": 0,
             "transition_event_count": 1,
             "artifacts": {
-                "snapshot": "identity/snapshot.json",
-                "events": "identity/events.jsonl",
+                "state": "identity/state_latest.json",
+                "current": "identity/current_latest.jsonl",
+                "events": "identity/events_latest.jsonl",
+                "summary": "identity/summary_latest.json",
             },
         }
 
