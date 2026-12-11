@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import sys
 import unittest
 from pathlib import Path
 from unittest.mock import Mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from source_runner_common import build_source_evidence_and_identity
 
@@ -41,7 +44,12 @@ class SourceEvidenceIdentityTests(unittest.TestCase):
             "observed_current_count": current_rows,
             "tracked_listing_count": current_rows,
             "new_listing_count": current_rows,
-            "artifacts": {"state": "identity.json"},
+            "artifacts": {
+                "state": "identity/state_latest.json",
+                "current": "identity/current_latest.jsonl",
+                "events": "identity/events_latest.jsonl",
+                "summary": "identity/summary_latest.json",
+            },
         }
         events = []
         evidence_calls = []
@@ -184,7 +192,15 @@ class SourceEvidenceIdentityTests(unittest.TestCase):
                 self.assertIsNone(evidence_error)
                 self.assertIsNone(identity_error)
                 self.assertEqual(identity["observed_current_count"], 2)
-                self.assertEqual(identity["artifacts"], {"state": "identity.json"})
+                self.assertEqual(
+                    identity["artifacts"],
+                    {
+                        "state": "identity/state_latest.json",
+                        "current": "identity/current_latest.jsonl",
+                        "events": "identity/events_latest.jsonl",
+                        "summary": "identity/summary_latest.json",
+                    },
+                )
                 self.assertEqual(failures, [])
                 self.assertEqual(events, ["evidence", "identity"])
                 self.assertEqual(evidence_calls[0]["run_id"], "run-123")
