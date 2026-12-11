@@ -111,7 +111,8 @@ def run_kijiji(
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
 ) -> dict[str, Any]:
     root = root.resolve()
-    config_path = resolve_config_path(root, config_path)
+    supplied_config_path = config_path
+    config_path = resolve_config_path(root, supplied_config_path)
     original_config = config_path.read_bytes()
     config = load_vehicle_config(config_path)
     collection_scope = os.environ.get("COLLECTION_SCOPE", COLLECTION_SCOPE)
@@ -184,7 +185,11 @@ def run_kijiji(
     )
 
     config_isolated = restore_config_if_mutated(
-        root, config_path, original_config, failures
+        root,
+        supplied_config_path,
+        original_config,
+        failures,
+        expected_config_path=config_path,
     )
     status_name = collector_status_name(timed_out, returncode, failures)
     if status_name != "success":
