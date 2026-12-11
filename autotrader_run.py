@@ -19,9 +19,21 @@ from identity_lifecycle import (
     update_source_identity_lifecycle,
 )
 from phase1_common import (
-    DEFAULT_TIMEOUT_SECONDS, analyze_csv_quality, expected_output_path,
-    file_signature, source_status_path, utc_now, validate_csv,
-    validate_invocation_archive_output, write_json,
+    DEFAULT_TIMEOUT_SECONDS,
+    expected_output_path,
+    file_signature,
+    source_status_path,
+    utc_now,
+    validate_invocation_archive_output,
+    write_json,
+)
+from source_runner_common import (
+    assess_source_output,
+    build_source_evidence_and_identity,
+    collector_quality_report,
+    collector_status_name,
+    restore_config_if_mutated,
+    resolve_config_path,
 )
 from vehicle_config import CONFIG_SCHEMA_VERSION, load_vehicle_config
 
@@ -52,63 +64,10 @@ def _empty_evidence() -> dict[str, Any]:
     }
 
 
-def _empty_identity() -> dict[str, Any]:
-    return {
-        "identity_lifecycle_schema_version": IDENTITY_LIFECYCLE_SCHEMA_VERSION,
-        "observed_current_count": 0,
-        "tracked_listing_count": 0,
-        "new_listing_count": 0,
-        "reappeared_listing_count": 0,
-        "active_listing_count": 0,
-        "current_reappeared_listing_count": 0,
-        "missing_listing_count": 0,
-        "retired_listing_count": 0,
-        "transition_event_count": 0,
-        "artifacts": {},
-    }
-
-
-
-
 def _execute_autotrader_collector(
     command: Sequence[str], *, root: Path, timeout_seconds: float
 ) -> tuple[int | None, bool, str, str]:
     return execute_collector(command, root=root, timeout_seconds=timeout_seconds)
-
-
-def _assess_autotrader_output(
-    output_path: Path,
-    *,
-    before_signature: tuple[int, int] | None,
-    started_ns: int,
-    returncode: int | None,
-    timed_out: bool,
-) -> tuple[bool, dict[str, Any], int, int, int, list[str]]:
-    after_signature = file_signature(output_path)
-    fresh = bool(
-        after_signature
-        and (
-            before_signature is None
-            or after_signature != before_signature
-            or after_signature[0] >= started_ns
-        )
-    )
-    validation = validate_csv(output_path)
-    observed_rows = int(validation["row_count"])
-    current_rows = observed_rows if fresh else 0
-    stale_rows = observed_rows if output_path.exists() and not fresh else 0
-    failures: list[str] = []
-    if timed_out:
-        failures.append("collector_timed_out")
-    elif returncode != 0:
-        failures.append("collector_command_failed")
-    if not fresh:
-        failures.append("no_fresh_output")
-    if fresh and not validation["schema_valid"]:
-        failures.append("invalid_output_schema")
-    if fresh and current_rows < 1:
-        failures.append("empty_output")
-    return fresh, validation, observed_rows, current_rows, stale_rows, failures
 
 
 def _build_autotrader_evidence_and_identity(
@@ -122,84 +81,21 @@ def _build_autotrader_evidence_and_identity(
     current_rows: int,
     failures: list[str],
 ) -> tuple[dict[str, Any], str | None, dict[str, Any], str | None]:
-    evidence = _empty_evidence()
-    evidence_error: str | None = None
-    identity = _empty_identity()
-    identity_error: str | None = None
-    if fresh and validation["schema_valid"]:
-        try:
-            evidence = build_autotrader_canonical_evidence(
-                root=root, config=config, run_id=active_run,
-                completed_at_utc=completed_at,
-            )
-        except Exception as exc:
-            evidence_error = f"{type(exc).__name__}: {exc}"
-            failures.append("canonical_evidence_failed")
-        else:
-            if evidence.get("reconciled") is not True:
-                failures.append("evidence_reconciliation_failed")
-            if evidence.get("pagination_complete") is not True:
-                failures.append("pagination_incomplete")
-            if int(evidence.get("accepted_records", 0)) < 1:
-                failures.append("no_accepted_records")
-            if int(evidence.get("accepted_records", 0)) != current_rows:
-                failures.append("accepted_output_count_mismatch")
-            if not failures:
-                try:
-                    identity = update_source_identity_lifecycle(
-                        root=root, config=config, source="autotrader",
-                        run_id=active_run, observed_at_utc=completed_at,
-                        accepted_artifact=str(evidence["artifacts"]["accepted"]),
-                        adapter_records_artifact=str(
-                            evidence.get("source_adapter_artifacts", {}).get("records")
-                            or ""
-                        ) or None,
-                    )
-                except Exception as exc:
-                    identity_error = f"{type(exc).__name__}: {exc}"
-                    failures.append("identity_lifecycle_failed")
-                else:
-                    if int(identity.get("observed_current_count", -1)) != current_rows:
-                        failures.append("identity_current_count_mismatch")
-    return evidence, evidence_error, identity, identity_error
-
-
-def _collector_status_name(
-    timed_out: bool, returncode: int | None, failures: list[str]
-) -> str:
-    if timed_out:
-        return "timed_out"
-    if returncode not in (0, None):
-        return "failed"
-    return "degraded" if failures else "success"
-
-
-def _restore_autotrader_config_if_mutated(
-    config_path: Path, original_config: bytes, failures: list[str]
-) -> bool:
-    config_isolated = config_path.read_bytes() == original_config
-    if not config_isolated:
-        config_path.write_bytes(original_config)
-        failures.append("approved_config_mutated")
-    return config_isolated
-
-
-def _collector_quality_report(
-    output_path: Path,
-    source: str,
-    fresh: bool,
-    schema_valid: bool,
-    stale_rows: int,
-) -> dict[str, Any]:
-    if fresh and schema_valid:
-        return analyze_csv_quality(output_path, source)
-    status = "not_evaluated_stale_output" if stale_rows else "not_evaluated"
-    return {
-        "data_quality_status": status,
-        "quality_warning_rows": 0,
-        "quality_warning_count": 0,
-        "quality_warning_summary": {},
-    }
+    return build_source_evidence_and_identity(
+        root=root,
+        config=config,
+        source="autotrader",
+        active_run=active_run,
+        completed_at=completed_at,
+        fresh=fresh,
+        validation=validation,
+        current_rows=current_rows,
+        failures=failures,
+        empty_evidence_factory=_empty_evidence,
+        evidence_builder=build_autotrader_canonical_evidence,
+        identity_updater=update_source_identity_lifecycle,
+        identity_schema_version=IDENTITY_LIFECYCLE_SCHEMA_VERSION,
+    )
 
 
 def run_autotrader(
@@ -207,7 +103,8 @@ def run_autotrader(
     run_id: str | None = None, timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
 ) -> dict[str, Any]:
     root = root.resolve()
-    config_path = config_path if config_path.is_absolute() else root / config_path
+    supplied_config_path = config_path
+    config_path = resolve_config_path(root, supplied_config_path)
     original_config = config_path.read_bytes()
     config = load_vehicle_config(config_path)
     collection_scope = os.environ.get("COLLECTION_SCOPE", COLLECTION_SCOPE)
@@ -252,7 +149,7 @@ def run_autotrader(
         current_rows,
         stale_rows,
         failures,
-    ) = _assess_autotrader_output(
+    ) = assess_source_output(
         output_path,
         before_signature=before_signature,
         started_ns=started_ns,
@@ -274,15 +171,19 @@ def run_autotrader(
         )
     )
 
-    config_isolated = _restore_autotrader_config_if_mutated(
-        config_path, original_config, failures
+    config_isolated = restore_config_if_mutated(
+        root,
+        supplied_config_path,
+        original_config,
+        failures,
+        expected_config_path=config_path,
     )
 
-    status_name = _collector_status_name(timed_out, returncode, failures)
+    status_name = collector_status_name(timed_out, returncode, failures)
     if status_name != "success":
         restore_artifacts(identity_before)
 
-    quality = _collector_quality_report(
+    quality = collector_quality_report(
         output_path, "autotrader", fresh, validation["schema_valid"], stale_rows
     )
 
