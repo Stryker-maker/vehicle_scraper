@@ -27,7 +27,8 @@ class RunStatusCompatibilityMetadataTests(unittest.TestCase):
     def setUp(self):
         """Create an isolated configuration and filesystem for runner tests."""
         self.temp = tempfile.TemporaryDirectory()
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name) / "repository"
+        self.root.mkdir()
         self.config = {
             "schema_version": 2,
             "vehicle_key": "test_vehicle",
@@ -116,8 +117,10 @@ class RunStatusCompatibilityMetadataTests(unittest.TestCase):
             "reappeared_listing_count": 0, "missing_listing_count": 0, "retired_listing_count": 0,
             "transition_event_count": 1,
             "artifacts": {
-                "snapshot": "identity/snapshot.json",
-                "events": "identity/events.jsonl",
+                "state": "identity/state_latest.json",
+                "current": "identity/current_latest.jsonl",
+                "events": "identity/events_latest.jsonl",
+                "summary": "identity/summary_latest.json",
             },
         }
 
