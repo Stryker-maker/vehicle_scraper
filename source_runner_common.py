@@ -183,10 +183,18 @@ def restore_config_if_mutated(
     config_path: Path,
     original_config: bytes,
     failures: list[str],
+    *,
+    expected_config_path: Path | None = None,
 ) -> bool:
     try:
         safe_config_path = resolve_config_path(root, config_path)
-    except ValueError:
+    except (OSError, RuntimeError, ValueError):
+        failures.append("approved_config_path_rejected")
+        return False
+    if (
+        expected_config_path is not None
+        and safe_config_path != expected_config_path
+    ):
         failures.append("approved_config_path_rejected")
         return False
     config_isolated = safe_config_path.read_bytes() == original_config
