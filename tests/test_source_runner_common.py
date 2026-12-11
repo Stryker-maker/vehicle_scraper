@@ -153,6 +153,28 @@ class SourceRunnerCommonTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "within the repository root"):
                 resolve_config_path(root, link)
 
+    def test_restore_config_if_mutated_accepts_stable_in_repository_alias(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repository"
+            root.mkdir()
+            target = root / "approved.json"
+            target.write_bytes(b'{"approved": true}')
+            alias = root / "current.json"
+            alias.symlink_to(target)
+            failures = []
+
+            isolated = restore_config_if_mutated(
+                root,
+                alias,
+                b'{"approved": true}',
+                failures,
+                expected_config_path=target.resolve(),
+            )
+
+            self.assertTrue(isolated)
+            self.assertEqual(target.read_bytes(), b'{"approved": true}')
+            self.assertEqual(failures, [])
+
     def test_restore_config_if_mutated_rejects_symlink_without_writing_outside(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "repository"
