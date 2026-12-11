@@ -175,7 +175,7 @@ class SourceRunnerCommonTests(unittest.TestCase):
             self.assertEqual(outside.read_bytes(), b'{"outside": false}')
             self.assertEqual(failures, ["approved_config_path_rejected"])
 
-    def test_rejected_config_symlink_completes_runner_rollback_and_status(self):
+    def test_config_path_replacement_completes_runner_rollback_and_status(self):
         config = {
             "schema_version": 2,
             "vehicle_key": "test_vehicle",
@@ -223,8 +223,10 @@ class SourceRunnerCommonTests(unittest.TestCase):
             "retired_listing_count": 0,
             "transition_event_count": 1,
             "artifacts": {
-                "snapshot": "identity/snapshot.json",
-                "events": "identity/events.jsonl",
+                "state": "identity/state_latest.json",
+                "current": "identity/current_latest.jsonl",
+                "events": "identity/events_latest.jsonl",
+                "summary": "identity/summary_latest.json",
             },
         }
         validation = {"row_count": 1, "schema_valid": True}
@@ -242,76 +244,88 @@ class SourceRunnerCommonTests(unittest.TestCase):
 
             return persist_status
 
+        replacement_targets = ("outside", "retargeted", "dangling")
         for runner, module_name, source in (
             (run_autotrader, "autotrader_run", "autotrader"),
             (run_kijiji, "kijiji_run", "kijiji"),
         ):
-            with self.subTest(source=source), tempfile.TemporaryDirectory() as directory:
-                base = Path(directory)
-                root = base / "repository"
-                root.mkdir()
-                config_path = root / "config.json"
-                config_path.write_text(json.dumps(config), encoding="utf-8")
-                outside = base / "outside.json"
-                outside.write_text('{"outside": true}', encoding="utf-8")
-                status_path = root / "status.json"
-                output_path = root / "output.csv"
-                identity_before = {"prior_identity": "snapshot"}
-                captured = {}
+            for replacement in replacement_targets:
+                with self.subTest(source=source, replacement=replacement), tempfile.TemporaryDirectory() as directory:
+                    base = Path(directory)
+                    root = base / "repository"
+                    root.mkdir()
+                    config_path = root / "config.json"
+                    config_path.write_text(json.dumps(config), encoding="utf-8")
+                    if replacement == "retargeted":
+                        target = root / "alternate.json"
+                        target.write_text('{"different": true}', encoding="utf-8")
+                    elif replacement == "dangling":
+                        target = base / "missing-outside.json"
+                    else:
+                        target = base / "outside.json"
+                        target.write_text('{"outside": true}', encoding="utf-8")
+                    target_before = target.read_bytes() if target.exists() else None
+                    status_path = root / "status.json"
+                    output_path = root / "output.csv"
+                    identity_before = {"prior_identity": "snapshot"}
+                    captured = {}
 
-                def replace_config_with_symlink(
-                    *args, _config_path=config_path, _outside=outside, **kwargs
-                ):
-                    _config_path.unlink()
-                    _config_path.symlink_to(_outside)
-                    return SimpleNamespace(returncode=0, stdout="", stderr="")
+                    def replace_config_with_symlink(
+                        *args, _config_path=config_path, _target=target, **kwargs
+                    ):
+                        _config_path.unlink()
+                        _config_path.symlink_to(_target)
+                        return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-                persist_status = make_status_persister(captured)
+                    persist_status = make_status_persister(captured)
 
-                with (
-                    patch.dict(os.environ, {"COLLECTION_SCOPE": "full"}, clear=False),
-                    patch(
-                        "collector_execution.subprocess.run",
-                        side_effect=replace_config_with_symlink,
-                    ),
-                    patch(f"{module_name}.file_signature", return_value=(1, 1)),
-                    patch("source_runner_common.file_signature", return_value=(2, 2)),
-                    patch("source_runner_common.validate_csv", return_value=validation),
-                    patch(f"{module_name}.expected_output_path", return_value=output_path),
-                    patch(f"{module_name}.source_status_path", return_value=status_path),
-                    patch(f"{module_name}.snapshot_artifacts", return_value=identity_before),
-                    patch(
-                        f"{module_name}.build_{source}_canonical_evidence",
-                        return_value=evidence,
-                    ),
-                    patch(
-                        f"{module_name}.update_source_identity_lifecycle",
-                        return_value=identity,
-                    ),
-                    patch(f"{module_name}.restore_artifacts") as restore_identity,
-                    patch(
-                        f"{module_name}.validate_invocation_archive_output",
-                        return_value="archive.csv",
-                    ),
-                    patch("source_runner_common.analyze_csv_quality", return_value=quality),
-                    patch(f"{module_name}.write_json", side_effect=persist_status),
-                ):
-                    status = runner(
-                        root=root, config_path=config_path,
-                        command=["fake"], run_id="run-1",
+                    with (
+                        patch.dict(os.environ, {"COLLECTION_SCOPE": "full"}, clear=False),
+                        patch(
+                            "collector_execution.subprocess.run",
+                            side_effect=replace_config_with_symlink,
+                        ),
+                        patch(f"{module_name}.file_signature", return_value=(1, 1)),
+                        patch("source_runner_common.file_signature", return_value=(2, 2)),
+                        patch("source_runner_common.validate_csv", return_value=validation),
+                        patch(f"{module_name}.expected_output_path", return_value=output_path),
+                        patch(f"{module_name}.source_status_path", return_value=status_path),
+                        patch(f"{module_name}.snapshot_artifacts", return_value=identity_before),
+                        patch(
+                            f"{module_name}.build_{source}_canonical_evidence",
+                            return_value=evidence,
+                        ),
+                        patch(
+                            f"{module_name}.update_source_identity_lifecycle",
+                            return_value=identity,
+                        ),
+                        patch(f"{module_name}.restore_artifacts") as restore_identity,
+                        patch(
+                            f"{module_name}.validate_invocation_archive_output",
+                            return_value="archive.csv",
+                        ),
+                        patch("source_runner_common.analyze_csv_quality", return_value=quality),
+                        patch(f"{module_name}.write_json", side_effect=persist_status),
+                    ):
+                        status = runner(
+                            root=root, config_path=config_path,
+                            command=["fake"], run_id="run-1",
+                        )
+
+                    self.assertEqual(status["execution_status"], "degraded")
+                    self.assertEqual(
+                        status["failure_reasons"], ["approved_config_path_rejected"]
                     )
-
-                self.assertEqual(status["execution_status"], "degraded")
-                self.assertEqual(
-                    status["failure_reasons"], ["approved_config_path_rejected"]
-                )
-                self.assertFalse(status["config_isolated"])
-                self.assertEqual(status["identity_lifecycle_status"], "not_updated")
-                restore_identity.assert_called_once_with(identity_before)
-                self.assertEqual(captured["status"], status)
-                self.assertTrue(status_path.is_file())
-                self.assertTrue(config_path.is_symlink())
-                self.assertEqual(outside.read_text(encoding="utf-8"), '{"outside": true}')
+                    self.assertFalse(status["config_isolated"])
+                    self.assertEqual(status["identity_lifecycle_status"], "not_updated")
+                    restore_identity.assert_called_once_with(identity_before)
+                    self.assertEqual(captured["status"], status)
+                    self.assertTrue(status_path.is_file())
+                    self.assertTrue(config_path.is_symlink())
+                    self.assertEqual(
+                        target.read_bytes() if target.exists() else None,
+                        target_before,
+                    )
 
 
     def test_quality_report_skips_stale_and_unavailable_data(self):
